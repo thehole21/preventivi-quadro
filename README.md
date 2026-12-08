@@ -1,0 +1,32 @@
+# JoFa Studio Lab
+
+Editor React e Three.js per disegnare quadri in legno a rilievo, con server HTTP Node.js.
+
+## Avvio
+
+Richiede Node.js 22.12 o successivo.
+
+```sh
+npm ci
+npm run dev
+```
+
+Per servire la build con Node.js:
+
+```sh
+npm run build
+npm start
+```
+
+Il server di produzione risponde su http://127.0.0.1:4174. Usa le variabili PORT e HOST per cambiarne la configurazione.
+
+## Strumenti
+
+- Dimensioni, spessore, spostamento e supporto indipendenti per ogni pannello.
+- Sagome base e contorni liberi chiusi in 2D, con estrusione in 3D.
+- Venatura, palette, sfumature lineari, pennello morbido, gomma e pressione con penne compatibili con Pointer Events.
+- Profili di cornice, vista esplosa, viste da studio e ambienti 3D.
+- PNG dell’inquadratura attiva fino a 2.560 pixel sul lato maggiore. In modalità Disegno, il PNG è una composizione frontale.
+- Salvataggio automatico del progetto corrente nel browser. Scarica un file JSON per archiviare un progetto o riaprirlo su un altro dispositivo.
+
+Le foto nella sezione di riferimento sono immagini delle opere di JoFa Studio. I preset riprendono le linee e le palette delle opere come modelli modificabili. Le essenze e le camere sono simulazioni visive.
