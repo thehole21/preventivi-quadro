@@ -97,6 +97,7 @@ export function normalizeProject(value) {
       strokes:Array.isArray(raw?.strokes) ? raw.strokes.filter(s => Array.isArray(s?.points) && s.points.length).map(s => ({
         points:s.points.map(p => [...position(p),number(p?.[2],.03,1,.5)]), size:number(s.size,1,180,28),
         opacity:number(s.opacity,.01,1,.7), softness:number(s.softness,0,1,.65), color:color(s.color,'#42685e'), erase:s.erase === true,
+        workDepth:number(s.workDepth,-100,100,0),
       })) : [],
     };
   });

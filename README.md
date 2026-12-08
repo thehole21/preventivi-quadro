@@ -25,6 +25,7 @@ Il server di produzione risponde su http://127.0.0.1:4174. Usa le variabili PORT
 - Dimensioni, spessore, spostamento e supporto indipendenti per ogni pannello.
 - Sagome base e contorni liberi chiusi in 2D, con estrusione in 3D.
 - Venatura, palette, sfumature lineari, pennello morbido, gomma e pressione con penne compatibili con Pointer Events.
+- Profondità per ogni tratto in centimetri. I valori positivi sollevano la superficie, i valori negativi la scavano. Il taglio passante riguarda il pannello attivo. Puoi modificare anche un tratto già disegnato.
 - Profili di cornice, vista esplosa, viste da studio e ambienti 3D.
 - PNG dell’inquadratura attiva fino a 2.560 pixel sul lato maggiore. In modalità Disegno, il PNG è una composizione frontale.
 - Salvataggio automatico del progetto corrente nel browser. Scarica un file JSON per archiviare un progetto o riaprirlo su un altro dispositivo.

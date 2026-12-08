@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import Icon from './Icon';
 import Scene,{rooms} from './Scene';
 import DrawPanel from './DrawPanel';
-import { exportFlat } from './paint';
+import { exportFlat } from './relief';
 import { boundsFor,panelLayout,preset,makePanel,makeId,normalizeProject,WOODS,PROFILES,SHAPES,palette,STORAGE_KEY,clamp } from './model';
 import './style.css';
 
@@ -78,10 +78,14 @@ function App() {
   const [saved,setSaved]=useState(true);
   const [woodImage,setWoodImage]=useState(null);
   const [busy,setBusy]=useState(false);
-  const [brush,setBrush]=useState({color:'#e4bc83',size:32,opacity:.73,softness:.72});
+  const [brush,setBrush]=useState({color:'#e4bc83',size:32,opacity:.73,softness:.72,workDepth:0});
+  const [pickedStroke,setPickedStroke]=useState('last');
   const scene=useRef(null), fileInput=useRef(null);
   const panel=project.panels.find(p=>p.id===selected) ?? project.panels.at(-1);
   const at=project.panels.indexOf(panel);
+  const sculptable=panel.strokes.map((stroke,index)=>({stroke,index})).filter(({stroke})=>!stroke.erase);
+  const activeStroke=sculptable.find(({index})=>String(index)===pickedStroke)??sculptable.at(-1);
+  const updateDepth=workDepth=>panelPatch({strokes:panel.strokes.map((stroke,i)=>i===activeStroke?.index?{...stroke,workDepth}:stroke)});
   const bounds=boundsFor(project.panels), layout=panelLayout(project.panels);
   const depth=Math.max(...layout.map(p=>p.end),project.frame.profile==='none'?0:project.frame.depth);
   const number=v=>v.toLocaleString('it-IT',{maximumFractionDigits:2});
@@ -219,8 +223,8 @@ function App() {
           </div>
         </div>
         <div className={'three-host '+(drawing?'concealed':'')}><Scene ref={scene} project={project} view={view} woodImage={woodImage}/></div>
-        {drawing&&<DrawPanel panel={panel} woodImage={woodImage} tool={tool} brush={brush}
-          onStroke={stroke=>panelPatch({strokes:[...panel.strokes,stroke]})}
+        {drawing&&<DrawPanel panel={panel} woodImage={woodImage} tool={tool} brush={{...brush,workDepth:tool==='brush'?clamp(brush.workDepth,-panel.depth,100):0}}
+          onStroke={stroke=>{setPickedStroke('last');panelPatch({strokes:[...panel.strokes,stroke]});}}
           onOutline={outline=>panelPatch({shape:'custom',outline})} onNotice={setNotice}/>}
         <div className="scene-bottom">
           {drawing ? <div className="tool-dock">
@@ -294,6 +298,22 @@ function App() {
               {[['size','Diametro',1,180,1],['softness','Morbidezza',0,1,.01],['opacity','Intensità',.01,1,.01]].map(([key,label,min,max,step])=>
                 <label key={key} className="range"><span>{label} <b>{key==='size'?brush[key]:Math.round(100*brush[key])+'%'}</b></span>
                   <input type="range" min={min} max={max} step={step} value={brush[key]} onChange={e=>setBrush(b=>({...b,[key]:+e.target.value}))}/></label>)}
+              {tool==='brush'&&<div className="engraving">
+                <h3>Scavo e rilievo</h3>
+                <Num label="Profondità nuovo tratto" min={-panel.depth} max={100} value={clamp(brush.workDepth,-panel.depth,100)}
+                  onChange={workDepth=>setBrush(b=>({...b,workDepth}))}/>
+                <div className="depth-shortcuts">
+                  <button type="button" onClick={()=>setBrush(b=>({...b,workDepth:0}))}>Solo colore</button>
+                  <button type="button" onClick={()=>setBrush(b=>({...b,workDepth:-panel.depth}))}>Taglio passante</button>
+                </div>
+                <p className="muted">Negativo scava, positivo solleva. Con la morbidezza regoli il profilo dei bordi.</p>
+                {activeStroke&&<div className="edit-stroke">
+                  <Select label="Tratto già disegnato" value={String(activeStroke.index)}
+                    options={sculptable.map(({index})=>[String(index),'Tratto '+(index+1)])} onChange={setPickedStroke}/>
+                  <Num label="Profondità del tratto" min={-panel.depth} max={100} value={activeStroke.stroke.workDepth??0} onChange={updateDepth}/>
+                  <button type="button" className="subaction small-action" onClick={()=>updateDepth(-panel.depth)}>Rendi questo tratto passante</button>
+                </div>}
+              </div>}
             </>}
           </section>}
         </div>:<div className="inspector-body">

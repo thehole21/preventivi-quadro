@@ -3,6 +3,8 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { boundsFor,outlineFor,panelLayout,WOODS } from './model';
 import { renderPanel } from './paint';
+import { reliefMap } from './relief';
+import { sculptedGeometry } from './sculpt';
 
 const scale=.01;
 const vectors={
@@ -46,7 +48,8 @@ function shapeFrom(points,width,height) {
 
 function panelMesh(panel,woodImage) {
   const w=panel.width*scale,h=panel.height*scale;
-  const geometry=new T.ExtrudeGeometry(shapeFrom(outlineFor(panel),w,h),{depth:panel.depth*scale,bevelEnabled:false});
+  const relief=reliefMap(panel);
+  const geometry=relief ? sculptedGeometry(panel,relief) : new T.ExtrudeGeometry(shapeFrom(outlineFor(panel),w,h),{depth:panel.depth*scale,bevelEnabled:false});
   const pos=geometry.getAttribute('position'), uv=geometry.getAttribute('uv');
   for(let i=0;i<pos.count;i++) uv.setXY(i,pos.getX(i)/w+.5,pos.getY(i)/h+.5);
   const texture=new T.CanvasTexture(renderPanel(panel,woodImage));

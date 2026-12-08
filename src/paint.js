@@ -1,4 +1,4 @@
-import { boundsFor, clamp, outlineFor, panelLayout, WOODS } from './model';
+import { clamp, outlineFor } from './model';
 
 export function panelPixels(panel, limit=1024) {
   const scale = limit / Math.max(panel.width,panel.height);
@@ -116,30 +116,4 @@ export function smoothOutline(points) {
     return [clamp((before[0]+x*4+after[0])/6,0,1),clamp((before[1]+y*4+after[1])/6,0,1)];
   });
   return filtered;
-}
-
-export async function exportFlat(project,woodImage) {
-  const bounds=boundsFor(project.panels);
-  const border=project.frame.profile==='none' ? 0 : project.frame.width+(project.frame.profile==='float'?1.3:0);
-  const density=2400/Math.max(bounds.width+border*2,bounds.height+border*2);
-  const canvas=document.createElement('canvas');
-  canvas.width=Math.max(1,Math.round((bounds.width+border*2)*density));
-  canvas.height=Math.max(1,Math.round((bounds.height+border*2)*density));
-  const ctx=canvas.getContext('2d');
-  if(border) {
-    ctx.fillStyle=project.frame.tint || WOODS[project.frame.wood].color;
-    ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.clearRect(border*density,border*density,bounds.width*density,bounds.height*density);
-  }
-  for(const {panel} of panelLayout(project.panels).sort((a,b)=>a.end-b.end)) {
-    if(!panel.visible)continue;
-    const w=panel.width*density,h=panel.height*density;
-    const x=(panel.x-panel.width/2-bounds.minX+border)*density;
-    const y=(bounds.maxY-panel.y-panel.height/2+border)*density;
-    ctx.save();ctx.translate(x,y);
-    trace(ctx,outlineFor(panel),w,h);ctx.clip();
-    ctx.drawImage(renderPanel(panel,woodImage),0,0,w,h);
-    ctx.restore();
-  }
-  return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob ? resolve(blob) : reject(Error('Impossibile creare il PNG.')),'image/png'));
 }
