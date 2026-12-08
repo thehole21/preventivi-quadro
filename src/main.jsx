@@ -233,7 +233,7 @@ function App() {
           </div> : <div className="view-dock" aria-label="Inquadrature">
             {views.map(([key,label])=><button key={key} aria-pressed={view===key} className={view===key?'selected':''} onClick={()=>camera(key)}>{label}</button>)}
           </div>}
-          <div className="stage-note">{drawing ? tool==='outline'?'Traccia il perimetro con la penna · Chiusura automatica':'Penna con pressione · Anche mouse e tocco' : 'Trascina per ruotare · Scorri per avvicinarti'}</div>
+          <div className="stage-note">{drawing ? tool==='outline'?'Traccia il perimetro con la penna · Chiusura automatica':'Penna con pressione · Anche mouse e tocco' : view==='living'?'Fotografia reale · Scorri per avvicinarti':'Trascina per ruotare · Scorri per avvicinarti'}</div>
         </div>
       </section>
 

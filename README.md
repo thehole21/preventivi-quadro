@@ -27,7 +27,12 @@ Il server di produzione risponde su http://127.0.0.1:4174. Usa le variabili PORT
 - Venatura, palette, sfumature lineari, pennello morbido, gomma e pressione con penne compatibili con Pointer Events.
 - Profondità per ogni tratto in centimetri. I valori positivi sollevano la superficie, i valori negativi la scavano. Il taglio passante riguarda il pannello attivo. Puoi modificare anche un tratto già disegnato.
 - Profili di cornice, vista esplosa, viste da studio e ambienti 3D.
-- PNG dell’inquadratura attiva fino a 2.560 pixel sul lato maggiore. In modalità Disegno, il PNG è una composizione frontale.
+- PNG dell’inquadratura attiva fino a 4.096 pixel sul lato maggiore. In modalità Disegno, il PNG è una composizione frontale.
 - Salvataggio automatico del progetto corrente nel browser. Scarica un file JSON per archiviare un progetto o riaprirlo su un altro dispositivo.
 
-Le foto nella sezione di riferimento sono immagini delle opere di JoFa Studio. I preset riprendono le linee e le palette delle opere come modelli modificabili. Le essenze e le camere sono simulazioni visive.
+Le foto nella sezione di riferimento sono immagini delle opere di JoFa Studio. I preset riprendono le linee e le palette delle opere come modelli modificabili. Le essenze e il quadro modificabile sono simulazioni visive. La vista Soggiorno usa una fotografia reale e conserva le proporzioni dell’immagine anche nel PNG. La fotocomposizione offre una stima visiva della scala.
+
+## Crediti
+
+- Foto Soggiorno di [Max Vakhtbovych](https://www.pexels.com/photo/couch-in-room-8092177/) con [licenza Pexels](https://www.pexels.com/license/).
+- Texture fotografiche Wood092 di [ambientCG](https://ambientcg.com/view?id=Wood092), CC0 1.0.

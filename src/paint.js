@@ -62,14 +62,18 @@ export function paintBase(ctx,panel,woodImage) {
     ctx.save();
     ctx.globalCompositeOperation='soft-light';
     ctx.globalAlpha=panel.grain;
-    ctx.drawImage(woodImage,0,0,w,h);
+    ctx.imageSmoothingQuality='high';
+    if(panel.width>=panel.height) {
+      ctx.translate(0,h); ctx.rotate(-Math.PI/2);
+      ctx.drawImage(woodImage,0,0,h,w);
+    } else ctx.drawImage(woodImage,0,0,w,h);
     ctx.restore();
   }
 }
 
-export function renderPanel(panel,woodImage) {
+export function renderPanel(panel,woodImage,resolution=2048) {
   const face=document.createElement('canvas'), marks=document.createElement('canvas');
-  [face.width,face.height]=panelPixels(panel);
+  [face.width,face.height]=panelPixels(panel,resolution);
   marks.width=face.width; marks.height=face.height;
   paintBase(face.getContext('2d'),panel,woodImage);
   const markCtx=marks.getContext('2d');
