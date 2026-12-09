@@ -1,3 +1,7 @@
+import { MILL_PROFILES } from './mill';
+import estuarioContours from './estuario-contorni.json';
+import dunaContours from './duna-contorni.json';
+
 export const WOODS = {
   pino: { label: 'Pino', color: '#cda975', roughness: .69 },
   betulla: { label: 'Betulla', color: '#dec49f', roughness: .63 },
@@ -16,7 +20,7 @@ export const defaultFrame = { profile:'bevel', wood:'rovere', tint:'#79654a', wi
 export function makePanel(overrides = {}) {
   return { id:makeId(), name:'Pannello', width:200, height:100, depth:1.6, x:0, y:0, wood:'pino',
     color:'#a5bba8', gradient:false, colorTo:'#42685e', angle:28, grain:.20, visible:true,
-    shape:'rectangle', outline:[], bias:0, support:null, strokes:[], ...overrides };
+    shape:'rectangle', outline:[], bias:0, support:null, reference:null, strokes:[], saws:[], ...overrides };
 }
 
 const themes = {
@@ -26,7 +30,7 @@ const themes = {
   vuoto: ['Nuovo quadro', '#cda975'],
 };
 
-export function preset(key = 'estuario') {
+function basePreset(key = 'estuario') {
   const [name, base, north, top, south, bottom] = themes[key] ?? themes.estuario;
   const root = makePanel({ name:'Fondale', color:base, depth:1.8, grain:.18 });
   if (key === 'vuoto') return { version:1, name, panels:[root], frame:{...defaultFrame, profile:'none'} };
@@ -35,6 +39,46 @@ export function preset(key = 'estuario') {
   const nt = makePanel({ name:'Rilievo superiore', shape:'upper', bias:-.18, color:top, colorTo:north, gradient:true, depth:1.5, support:n.id });
   const st = makePanel({ name:'Rilievo inferiore', shape:'lower', bias:.17, color:bottom, colorTo:south, gradient:true, depth:1.45, support:s.id });
   return { version:1, name, panels:[root,n,s,nt,st], frame:{...defaultFrame} };
+}
+
+const photographed={
+  estuario:{contours:estuarioContours, tones:['#313335','#575956','#758c85','#94aca2','#a5bdb1','#b9cac2','#d5c9b8']},
+  duna:{contours:dunaContours, tones:['#67452e','#b4744d','#c98e69','#d2a17b','#dec1a1','#e6ceac']},
+};
+
+export function preset(key='estuario') {
+  if(!Object.hasOwn(photographed,key))return basePreset(key);
+  const {contours,tones}=photographed[key];
+  const base=makePanel({name:'Fondale',color:tones[0],reference:key,depth:1.15,grain:.25});
+  const panels=[base];
+  let support=base.id;
+  for(const [index,shapes] of contours.entries()) {
+    const group=shapes.map((outline,i)=>makePanel({
+      name:'Rilievo '+(index+1)+(shapes.length>1?' · '+(i+1):''),
+      shape:'custom',outline,support,reference:key,color:tones[index+1],
+      depth:.32,grain:.24,
+    }));
+    if(group.length) {
+      panels.push(...group);
+      support=group[0].id;
+    }
+  }
+  return {version:1,name:themes[key][0],panels,frame:{...defaultFrame,width:1.8,depth:key==='estuario'?2.95:2.65}};
+}
+
+export function updateOriginalPreset(project) {
+  const key=project.name.toLowerCase();
+  if(!Object.hasOwn(photographed,key)||project.panels.length!==5)return project;
+  const legacy=basePreset(key);
+  const matches=(a,b)=>Object.keys(b).filter(key=>!['id','support'].includes(key))
+    .every(key=>JSON.stringify(a[key])===JSON.stringify(b[key]));
+  if(!matches(project.frame,legacy.frame))return project;
+  const equivalent=project.panels.every((p,i)=>{
+    const original=legacy.panels[i];
+    return matches(p,original) &&
+      project.panels.findIndex(layer=>layer.id===p.support)===legacy.panels.findIndex(layer=>layer.id===original.support);
+  });
+  return equivalent?preset(key):project;
 }
 
 export function outlineFor(panel) {
@@ -91,6 +135,7 @@ export function normalizeProject(value) {
       x:number(raw?.x,-1000,1000,0), y:number(raw?.y,-1000,1000,0), angle:number(raw?.angle,0,360,0), bias:number(raw?.bias,-.8,.8,0),
       color:color(raw?.color,defaults.color), colorTo:color(raw?.colorTo,defaults.colorTo), grain:number(raw?.grain,0,1,.20),
       gradient:raw?.gradient === true, visible:raw?.visible !== false,
+      reference:Object.hasOwn(photographed,raw?.reference)?raw.reference:null,
       wood:Object.hasOwn(WOODS,raw?.wood) ? raw.wood : defaults.wood,
       shape:Object.hasOwn(SHAPES,raw?.shape) ? raw.shape : defaults.shape,
       outline:Array.isArray(raw?.outline) ? raw.outline.filter(Array.isArray).map(position) : [],
@@ -98,6 +143,10 @@ export function normalizeProject(value) {
         points:s.points.map(p => [...position(p),number(p?.[2],.03,1,.5)]), size:number(s.size,1,180,28),
         opacity:number(s.opacity,.01,1,.7), softness:number(s.softness,0,1,.65), color:color(s.color,'#42685e'), erase:s.erase === true,
         workDepth:number(s.workDepth,-100,100,0),
+        profile:Object.hasOwn(MILL_PROFILES,s.profile)?s.profile:null, diameter:number(s.diameter,5,500,35),
+      })) : [],
+      saws:Array.isArray(raw?.saws) ? raw.saws.filter(s=>Array.isArray(s?.points)&&s.points.length>=2).map(s=>({
+        points:s.points.map(position),kerf:number(s.kerf,.5,20,2),closed:s.closed===true&&s.points.length>=3,smooth:s.smooth===true,emptyInside:s.emptyInside===true,
       })) : [],
     };
   });

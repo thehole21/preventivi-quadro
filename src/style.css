@@ -196,3 +196,13 @@ dialog::backdrop { background:#080a08b5; }
 .depth-shortcuts button { font-size:10px; padding:5px 7px; color:#dec9a5; border:1px solid var(--line); border-radius:4px; background:#21251d; }
 .depth-shortcuts button:hover { background:#3b4034; }
 .edit-stroke { display:grid; gap:7px; margin-top:8px; }
+
+.inherited-cut { color:#e4cf9f; border:1px solid #806c4666; border-radius:6px; background:#39302566; padding:8px; margin-bottom:9px; font-size:11px; }
+.inherited-cut strong,.inherited-cut button { display:flex; align-items:center; gap:5px; }
+.inherited-cut p { color:var(--muted); line-height:1.45; margin:4px 0; }
+.inherited-cut button { padding:4px 0; text-align:left; font-size:11px; color:inherit; }
+.inherited-cut button:hover { text-decoration:underline; }
+
+.tool-fields { margin-top:9px; }
+.tool-dock { flex-wrap:wrap; justify-content:center; }
+.own-saw { display:flex; align-items:center; justify-content:space-between; margin-top:6px; font-size:11px; color:var(--muted); }

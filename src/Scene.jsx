@@ -3,11 +3,12 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { boundsFor,outlineFor,panelLayout,WOODS } from './model';
 import { renderPanel } from './paint';
-import { reliefMap } from './relief';
+import { planInheritedCuts,reliefMap,sameCutSources } from './relief';
 import { sculptedGeometry } from './sculpt';
+import { solidAfterSaw,toPanel } from './saw';
 
 const scale=.01;
-const photo={width:4.7,height:4.7/(7360/4912),back:.62,anchorX:.687,anchorY:.325};
+const photo={width:4.7,height:4.7/(7360/4912),back:.62,anchorX:.674,anchorY:.325};
 const photoDistance=(fov,aspect)=>Math.max(photo.height,photo.width/aspect)/(2*Math.tan(T.MathUtils.degToRad(fov)/2));
 const vectors={
   studio:[.27,.16,1], front:[0,0,1], side:[.88,.18,.65], exploded:[.66,.25,1],
@@ -48,8 +49,8 @@ function shapeFrom(points,width,height) {
   return path;
 }
 
-function surfaceTexture(panel,woodImage,anisotropy,resolution=2048) {
-  const texture=new T.CanvasTexture(renderPanel(panel,woodImage,resolution));
+function surfaceTexture(panel,woodImage,anisotropy,resolution=2048,referenceImage=null) {
+  const texture=new T.CanvasTexture(renderPanel(panel,woodImage,resolution,referenceImage));
   texture.colorSpace=T.SRGBColorSpace;
   texture.anisotropy=anisotropy;
   return texture;
@@ -69,45 +70,60 @@ function woodMaterial(parameters) {
   return material;
 }
 
-function panelMesh(panel,woodImage,materials) {
+function panelMesh(panel,woodImage,materials,cutSources,referenceImage) {
   const w=panel.width*scale,h=panel.height*scale;
-  const relief=reliefMap(panel);
-  const bevel=Math.min(.00035,panel.depth*scale*.1,w*.01,h*.01);
-  const geometry=relief ? sculptedGeometry(panel,relief) :
-    new T.ExtrudeGeometry(shapeFrom(outlineFor(panel),w,h),{
-      depth:Math.max(.0005,panel.depth*scale-2*bevel),bevelEnabled:true,
+  const relief=reliefMap(panel,cutSources);
+  const hasRaster=relief?.heights||relief?.inherited;
+  const hasSaw=Boolean(relief?.saw?.length);
+  const bevel=hasSaw?0:Math.min(.00035,panel.depth*scale*.1,w*.01,h*.01);
+  const shapes=hasSaw&&!hasRaster ? solidAfterSaw(panel,relief.saw).map(item=>{
+    const from=path=>shapeFrom(path.map(p=>toPanel(panel,p)),w,h);
+    const shape=from(item.outer);
+    shape.holes=item.holes.map(from);
+    return shape;
+  }) : [shapeFrom(outlineFor(panel),w,h)];
+  const geometry=hasRaster ? sculptedGeometry(panel,relief) :
+    new T.ExtrudeGeometry(shapes,{
+      depth:Math.max(.0005,panel.depth*scale-2*bevel),bevelEnabled:bevel>0,
       bevelSize:bevel,bevelThickness:bevel,bevelSegments:2,
     });
-  if(!relief) {
+  if(!hasRaster) {
     geometry.translate(0,0,bevel);
     const pos=geometry.getAttribute('position'), uv=geometry.getAttribute('uv');
-    const caps=geometry.groups[0].count;
-    for(let i=0;i<pos.count;i++) {
-      if(i<caps) uv.setXY(i,pos.getX(i)/w+.5,pos.getY(i)/h+.5);
-      else uv.setXY(i,uv.getY(i)*5.5,uv.getX(i)*.78+.5);
-    }
-    const half=caps/2;
+    const groups=[...geometry.groups];
     geometry.clearGroups();
-    geometry.addGroup(0,half,1);
-    geometry.addGroup(half,half,0);
-    geometry.addGroup(caps,pos.count-caps,1);
+    for(const {start,count,materialIndex} of groups) {
+      for(let i=start;i<start+count;i++) {
+        if(materialIndex===0)uv.setXY(i,pos.getX(i)/w+.5,pos.getY(i)/h+.5);
+        else uv.setXY(i,uv.getY(i)*5.5,uv.getX(i)*.78+.5);
+      }
+      if(materialIndex===0) {
+        geometry.addGroup(start,count/2,1);
+        geometry.addGroup(start+count/2,count/2,0);
+      } else geometry.addGroup(start,count,1);
+    }
   }
-  const texture=surfaceTexture(panel,woodImage,materials.anisotropy);
+  const photographic=Boolean(panel.reference&&referenceImage?.naturalWidth);
+  const texture=photographic && !panel.strokes.some(stroke=>!stroke.profile)
+    ? materials.artPhotos[panel.reference] : surfaceTexture(panel,woodImage,materials.anisotropy,2048,referenceImage);
   const wood=WOODS[panel.wood];
   const edge=new T.Color(wood.color).lerp(new T.Color(panel.color),.17);
-  const strength=.12+.34*panel.grain;
+  const strength=photographic?.09:.18+.45*panel.grain;
   const mesh=new T.Mesh(geometry,[
     new T.MeshPhysicalMaterial({
       map:texture,roughness:wood.roughness,roughnessMap:materials.roughness,
       normalMap:panel.width>=panel.height?materials.crossNormal:materials.normal,normalScale:new T.Vector2(strength,strength),
-      clearcoat:.10,clearcoatRoughness:.44,
+      clearcoat:photographic?.17:.12,clearcoatRoughness:.48,
+      emissiveMap:photographic?texture:null,emissive:photographic?'#efeae1':'#000000',
+      emissiveIntensity:photographic?.12:0,
     }),
     woodMaterial({
       map:materials.wood,color:edge,roughness:wood.roughness,normalMap:materials.normal,
       roughnessMap:materials.roughness,normalScale:new T.Vector2(.29,.29),
     }),
   ]);
-  mesh.castShadow=true;mesh.receiveShadow=true;
+  mesh.castShadow=true;
+  mesh.receiveShadow=!photographic||Boolean(relief);
   return mesh;
 }
 
@@ -216,7 +232,7 @@ function fit(s) {
   controls.update();
 }
 
-const Scene=forwardRef(function Scene({project,view,woodImage},ref) {
+const Scene=forwardRef(function Scene({project,view,woodImage,referenceImages},ref) {
   const host=useRef(null), engine=useRef(null);
   const [unavailable,setUnavailable]=useState(false);
   const [photoStatus,setPhotoStatus]=useState('loading');
@@ -267,6 +283,7 @@ const Scene=forwardRef(function Scene({project,view,woodImage},ref) {
     }
     s.materials={anisotropy,
       photo:loadTexture('/assets/soggiorno.webp',{color:true,isPhoto:true}),
+      artPhotos:Object.fromEntries(['estuario','duna'].map(id=>[id,loadTexture('/assets/'+id+'-superficie.webp',{color:true})])),
       wood:loadTexture('/assets/wood.webp',{color:true,repeat:true}),
       normal:loadTexture('/assets/wood-normal.webp',{repeat:true}),
       crossNormal:loadTexture('/assets/wood-normal.webp',{repeat:true}),
@@ -300,7 +317,7 @@ const Scene=forwardRef(function Scene({project,view,woodImage},ref) {
     return ()=>{
       cancelAnimationFrame(id);obs.disconnect();controls.dispose();
       if(s.art)dispose(s.art);if(s.room)dispose(s.room);
-      for(const texture of [s.materials.photo,s.materials.wood,s.materials.normal,s.materials.crossNormal,s.materials.roughness])texture.dispose();
+      for(const texture of [s.materials.photo,...Object.values(s.materials.artPhotos),s.materials.wood,s.materials.normal,s.materials.crossNormal,s.materials.roughness])texture.dispose();
       renderer.dispose();renderer.domElement.remove();engine.current=null;
     };
   },[]);
@@ -308,14 +325,18 @@ const Scene=forwardRef(function Scene({project,view,woodImage},ref) {
     const s=engine.current;
     if(!s) return;
     const all=panelLayout(project.panels);
+    const inherited=planInheritedCuts(all);
     const shown=all.filter(({panel})=>panel.visible);
     const bounds=boundsFor(project.panels);
     const art=new T.Group(), nextMeshes=new Map();
     for(const [index,entry] of shown.entries()) {
       const {panel,z}=entry;
       const cached=s.meshes.get(panel.id);
-      const mesh=cached?.panel===panel && cached.woodImage===woodImage ? cached.mesh : panelMesh(panel,woodImage,s.materials);
-      nextMeshes.set(panel.id,{panel,woodImage,mesh});
+      const cutSources=inherited.get(panel.id);
+      const referenceImage=referenceImages[panel.reference];
+      const reusable=cached?.panel===panel && cached.woodImage===woodImage && cached.referenceImage===referenceImage && sameCutSources(cached.cutSources,cutSources);
+      const mesh=reusable?cached.mesh:panelMesh(panel,woodImage,s.materials,cutSources,referenceImage);
+      nextMeshes.set(panel.id,{panel,woodImage,mesh,cutSources,referenceImage});
       mesh.position.set((panel.x-bounds.x)*scale,(panel.y-bounds.y)*scale,
         z*scale + (view==='exploded'?index*.15:0)+index*.00008);
       art.add(mesh);
@@ -325,9 +346,9 @@ const Scene=forwardRef(function Scene({project,view,woodImage},ref) {
       art.position.set((photo.anchorX-.5)*photo.width,(.5-photo.anchorY)*photo.height,-.13);
       art.rotation.set(.015,-.13,-.033);
       const shadow=new T.Mesh(new T.PlaneGeometry(bounds.width*scale+.85,bounds.height*scale+.85),new T.ShadowMaterial({
-        opacity:.37,depthWrite:false,
+        opacity:.27,depthWrite:false,
       }));
-      shadow.position.z=-.016;
+      shadow.position.z=-.008;
       shadow.receiveShadow=true;
       art.add(shadow);
     } else art.position.y=rooms.includes(view)?1.66:0;
@@ -352,7 +373,7 @@ const Scene=forwardRef(function Scene({project,view,woodImage},ref) {
       shadowCamera.updateProjectionMatrix();
       fit(s);
     }
-  },[project,view,woodImage]);
+  },[project,view,woodImage,referenceImages]);
   useImperativeHandle(ref,()=>({
     reset(){ const s=engine.current; if(s){fit(s);s.dirty=true;} },
     async exportPng() {
@@ -378,16 +399,18 @@ const Scene=forwardRef(function Scene({project,view,woodImage},ref) {
       let result;
       try {
         const quality=Math.min(limit,Math.max(2048,Math.floor(Math.sqrt(78e6/Math.max(1,s.meshes.size)))));
-        for(const {mesh,panel,woodImage} of s.meshes.values()) {
+        for(const {mesh,panel,woodImage,referenceImage} of s.meshes.values()) {
           const material=mesh.material[0];
-          const high=surfaceTexture(panel,woodImage,s.materials.anisotropy,quality);
-          snapshots.push({material,original:material.map,high});
+          if(material.map===s.materials.artPhotos[panel.reference])continue;
+          const high=surfaceTexture(panel,woodImage,s.materials.anisotropy,quality,referenceImage);
+          snapshots.push({material,original:material.map,emissive:material.emissiveMap,high});
           material.map=high;
+          if(material.emissiveMap)material.emissiveMap=high;
         }
         renderer.render(scene,camera);
         result=new Promise(resolve=>renderer.domElement.toBlob(resolve,'image/png'));
       } finally {
-        for(const {material,original,high} of snapshots){material.map=original;high.dispose();}
+        for(const {material,original,emissive,high} of snapshots){material.map=original;material.emissiveMap=emissive;high.dispose();}
         if(photographic) {
           camera.aspect=oldAspect;camera.position.z=oldZ;camera.updateProjectionMatrix();
         }

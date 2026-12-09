@@ -45,9 +45,14 @@ export function applyStroke(ctx, stroke, from=0) {
   ctx.restore();
 }
 
-export function paintBase(ctx,panel,woodImage) {
+export function paintBase(ctx,panel,woodImage,referenceImage) {
   const {width:w,height:h}=ctx.canvas;
   ctx.clearRect(0,0,w,h);
+  if(panel.reference&&referenceImage?.naturalWidth) {
+    ctx.imageSmoothingQuality='high';
+    ctx.drawImage(referenceImage,0,0,w,h);
+    return;
+  }
   ctx.fillStyle=panel.color;
   if (panel.gradient) {
     const a=panel.angle*Math.PI/180;
@@ -71,18 +76,18 @@ export function paintBase(ctx,panel,woodImage) {
   }
 }
 
-export function renderPanel(panel,woodImage,resolution=2048) {
+export function renderPanel(panel,woodImage,resolution=2048,referenceImage=null) {
   const face=document.createElement('canvas'), marks=document.createElement('canvas');
   [face.width,face.height]=panelPixels(panel,resolution);
   marks.width=face.width; marks.height=face.height;
-  paintBase(face.getContext('2d'),panel,woodImage);
+  paintBase(face.getContext('2d'),panel,woodImage,referenceImage);
   const markCtx=marks.getContext('2d');
-  for(const stroke of panel.strokes) applyStroke(markCtx,stroke);
+  for(const stroke of panel.strokes) if(!stroke.profile) applyStroke(markCtx,stroke);
   face.getContext('2d').drawImage(marks,0,0);
   return face;
 }
 
-export function drawPreview(ctx,panel,woodImage,marks,outline,editing) {
+export function drawPreview(ctx,panel,woodImage,marks,outline,editing,referenceImage) {
   const {width:w,height:h}=ctx.canvas;
   ctx.clearRect(0,0,w,h);
   ctx.save();
@@ -90,7 +95,7 @@ export function drawPreview(ctx,panel,woodImage,marks,outline,editing) {
     trace(ctx,outlineFor(panel),w,h);
     ctx.clip();
   }
-  paintBase(ctx,panel,woodImage);
+  paintBase(ctx,panel,woodImage,referenceImage);
   ctx.drawImage(marks,0,0);
   ctx.restore();
   if (!editing) return;

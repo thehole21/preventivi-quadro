@@ -1,20 +1,7 @@
 import * as T from 'three';
 import { outlineFor } from './model';
-import { sampleHeight,solidDepth } from './relief';
-
-function outlineDistance(u,v,points) {
-  let inside=false;
-  let distance=Infinity;
-  for(let i=0,j=points.length-1;i<points.length;j=i++) {
-    const [x,y]=points[j], [endX,endY]=points[i];
-    const dx=endX-x,dy=endY-y, square=dx*dx+dy*dy;
-    if(square===0)continue;
-    const t=Math.max(0,Math.min(1,((u-x)*dx+(v-y)*dy)/square));
-    distance=Math.min(distance,(u-x-t*dx)**2+(v-y-t*dy)**2);
-    if((y>v)!==(endY>v) && u<x+(v-y)*dx/dy)inside=!inside;
-  }
-  return (inside?1:-1)*Math.sqrt(distance);
-}
+import { outlineDistance,sampleHeight,solidDepth } from './relief';
+import { sawTriangleClipper,toPanel,toWorld } from './saw';
 
 export function sculptedGeometry(panel,map) {
   const {w,h}=map;
@@ -22,11 +9,12 @@ export function sculptedGeometry(panel,map) {
   const outline=outlineFor(panel);
   const reliefUnit=Math.min(panel.width,panel.height);
   const pitch=w+1;
+  const saw=map.saw?.length?sawTriangleClipper(panel,map.saw,w,h):null;
   for(let y=0;y<=h;y++)for(let x=0;x<=w;x++) {
     const u=x/w,v=y/h;
     const z=panel.depth+sampleHeight(x,y,map);
     const distance=panel.shape==='rectangle' ? 1 : outlineDistance(u,v,outline);
-    const value=Math.min(distance,(z-solidDepth)/reliefUnit);
+    const value=Math.min(distance,(z-solidDepth)/reliefUnit,map.inherited?.[y*pitch+x]??1);
     nodes.push({u,v,z,value,id:nodes.length});
   }
   const crossings=new Map();
@@ -46,39 +34,65 @@ export function sculptedGeometry(panel,map) {
   const faces=[], outlineEdges=new Map();
   const slots=new Map();
   function vertex(node) {
-    let index=slots.get(node.id);
+    const point=saw?toWorld(panel,node.u,node.v):null;
+    const slot=point?point.X+','+point.Y:node.id;
+    let index=slots.get(slot);
     if(index===undefined) {
       index=vertices.length;
       vertices.push(node);
-      slots.set(node.id,index);
+      slots.set(slot,index);
     }
     return index;
   }
-  function clipTriangle(a,b,c) {
-    if(a.value<0 && b.value<0 && c.value<0)return;
-    const nodes=[a,b,c];
-    const polygon=[];
+  const nodesPerSurface=nodes.length*8+(map.saw?.length??0)*1000;
+  function face(a,b,c) {
+    if(a===b||b===c||a===c)return;
+    const p=vertices[a],q=vertices[b],r=vertices[c];
+    const area=(q.v-p.v)*(r.u-p.u)-(q.u-p.u)*(r.v-p.v);
+    if(Math.abs(area)<1e-14)return;
+    const ids=area>0?[a,b,c]:[a,c,b];
+    faces.push(...ids);
     for(let i=0;i<3;i++){
-      const before=nodes[(i+2)%3],point=nodes[i];
-      if((point.value>=0)!==(before.value>=0))polygon.push(crossing(before,point));
-      if(point.value>=0)polygon.push(point);
-    }
-    const ids=[...new Set(polygon.map(vertex))];
-    if(ids.length<3)return;
-    for(let i=1;i<ids.length-1;i++)faces.push(ids[0],ids[i],ids[i+1]);
-    for(let i=0;i<ids.length;i++){
-      const first=ids[i],last=ids[(i+1)%ids.length];
-      const key=Math.min(first,last)*(nodesPerSurface)+Math.max(first,last);
+      const first=ids[i],last=ids[(i+1)%3];
+      const key=Math.min(first,last)*nodesPerSurface+Math.max(first,last);
       if(!outlineEdges.delete(key))outlineEdges.set(key,[first,last]);
     }
   }
-  // Enough room for every lattice point plus every possible edge intersection.
-  const nodesPerSurface=nodes.length*5;
+  function clipTriangle(a,b,c,vectorEdge) {
+    if(a.value<0 && b.value<0 && c.value<0)return;
+    const corners=[a,b,c],polygon=[];
+    for(let i=0;i<3;i++){
+      const before=corners[(i+2)%3],point=corners[i];
+      if((point.value>=0)!==(before.value>=0))polygon.push(crossing(before,point));
+      if(point.value>=0)polygon.push(point);
+    }
+    if(!vectorEdge) {
+      const ids=[...new Set(polygon.map(vertex))];
+      for(let i=1;i<ids.length-1;i++)face(ids[0],ids[i],ids[i+1]);
+      return;
+    }
+    const determinant=(b.u-a.u)*(c.v-a.v)-(c.u-a.u)*(b.v-a.v);
+    function project(point) {
+      const [u,v]=toPanel(panel,point);
+      const beta=((u-a.u)*(c.v-a.v)-(c.u-a.u)*(v-a.v))/determinant;
+      const gamma=((b.u-a.u)*(v-a.v)-(u-a.u)*(b.v-a.v))/determinant;
+      return vertex({u,v,z:a.z+(b.z-a.z)*beta+(c.z-a.z)*gamma});
+    }
+    for(const shape of saw.trim(polygon)) {
+      const contour=shape.outer.map(point=>new T.Vector2(point.X,point.Y));
+      const holes=shape.holes.map(path=>path.map(point=>new T.Vector2(point.X,point.Y)));
+      const cells=T.ShapeUtils.triangulateShape(contour,holes);
+      const ids=[...contour,...holes.flat()].map(p=>project({X:p.x,Y:p.y}));
+      for(const [a,b,c] of cells)face(ids[a],ids[b],ids[c]);
+    }
+  }
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const edge=saw?.crossing(x,y);
+    if(saw&&!edge&&saw.inside(x+.5,y+.5))continue;
     const i=y*pitch+x;
     const a=nodes[i],b=nodes[i+1],c=nodes[i+pitch+1],d=nodes[i+pitch];
-    clipTriangle(a,c,b);
-    clipTriangle(a,d,c);
+    clipTriangle(a,c,b,edge);
+    clipTriangle(a,d,c,edge);
   }
 
   const position=[],uv=[],materialIds=[], count=vertices.length;

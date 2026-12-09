@@ -1,10 +1,11 @@
-import { useEffect,useRef,useState } from 'react';
+import { useEffect,useMemo,useRef,useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Icon from './Icon';
 import Scene,{rooms} from './Scene';
 import DrawPanel from './DrawPanel';
-import { exportFlat } from './relief';
-import { boundsFor,panelLayout,preset,makePanel,makeId,normalizeProject,WOODS,PROFILES,SHAPES,palette,STORAGE_KEY,clamp } from './model';
+import { exportFlat,planInheritedCuts,reliefMap } from './relief';
+import { MILL_PROFILES } from './mill';
+import { boundsFor,panelLayout,preset,makePanel,makeId,normalizeProject,updateOriginalPreset,WOODS,PROFILES,SHAPES,palette,STORAGE_KEY,clamp } from './model';
 import './style.css';
 
 const views=[
@@ -18,7 +19,7 @@ const references=[
 function load() {
   try {
     const raw=localStorage.getItem(STORAGE_KEY);
-    if(raw)return normalizeProject(JSON.parse(raw));
+    if(raw)return updateOriginalPreset(normalizeProject(JSON.parse(raw)));
   } catch { /* Start with an editable example if storage is unavailable. */ }
   return preset();
 }
@@ -77,16 +78,26 @@ function App() {
   const [notice,setNotice]=useState('');
   const [saved,setSaved]=useState(true);
   const [woodImage,setWoodImage]=useState(null);
+  const [referenceImages,setReferenceImages]=useState({});
   const [busy,setBusy]=useState(false);
   const [brush,setBrush]=useState({color:'#e4bc83',size:32,opacity:.73,softness:.72,workDepth:0});
   const [pickedStroke,setPickedStroke]=useState('last');
+  const [mill,setMill]=useState({profile:'round',diameter:45,depth:.5});
+  const [draftSaw,setDraftSaw]=useState([]);
+  const [saw,setSaw]=useState({kerf:2,closed:false,smooth:false,snap:false,emptyInside:false});
   const scene=useRef(null), fileInput=useRef(null);
   const panel=project.panels.find(p=>p.id===selected) ?? project.panels.at(-1);
   const at=project.panels.indexOf(panel);
   const sculptable=panel.strokes.map((stroke,index)=>({stroke,index})).filter(({stroke})=>!stroke.erase);
-  const activeStroke=sculptable.find(({index})=>String(index)===pickedStroke)??sculptable.at(-1);
-  const updateDepth=workDepth=>panelPatch({strokes:panel.strokes.map((stroke,i)=>i===activeStroke?.index?{...stroke,workDepth}:stroke)});
-  const bounds=boundsFor(project.panels), layout=panelLayout(project.panels);
+  const selectableStrokes=tool==='mill'?sculptable.filter(({stroke})=>stroke.profile):sculptable;
+  const activeStroke=selectableStrokes.find(({index})=>String(index)===pickedStroke)??selectableStrokes.at(-1);
+  const changeStroke=patch=>panelPatch({strokes:panel.strokes.map((stroke,i)=>i===activeStroke?.index?{...stroke,...patch}:stroke)});
+  const updateDepth=workDepth=>changeStroke({workDepth});
+  const bounds=boundsFor(project.panels);
+  const layout=useMemo(()=>panelLayout(project.panels),[project.panels]);
+  const inherited=useMemo(()=>planInheritedCuts(layout),[layout]);
+  const cuts=useMemo(()=>reliefMap(panel,inherited.get(panel.id)),[panel,inherited]);
+  const lockedSources=cuts?.inheritedFrom??[];
   const depth=Math.max(...layout.map(p=>p.end),project.frame.profile==='none'?0:project.frame.depth);
   const number=v=>v.toLocaleString('it-IT',{maximumFractionDigits:2});
 
@@ -94,7 +105,13 @@ function App() {
     const img=new Image();
     img.onload=()=>setWoodImage(img);
     img.src='/assets/wood.webp';
-    return ()=>{img.onload=null;};
+    const surfaces=['estuario','duna'].map(id=>{
+      const reference=new Image();
+      reference.onload=()=>setReferenceImages(previous=>({...previous,[id]:reference}));
+      reference.src='/assets/'+id+'-superficie.webp';
+      return reference;
+    });
+    return ()=>{img.onload=null; for(const reference of surfaces)reference.onload=null;};
   },[]);
   useEffect(()=>{
     try { localStorage.setItem(STORAGE_KEY,JSON.stringify(project));setSaved(true); }
@@ -129,7 +146,7 @@ function App() {
     update(p=>({...p,panels:p.panels.map(item=>item.id===panel.id?{...item,...patch}:item)}));
   }
   const framePatch=patch=>update(p=>({...p,frame:{...p.frame,...patch}}));
-  function choose(id) { setSelected(id);setTab('panel'); }
+  function choose(id) { setSelected(id);setTab('panel');setDraftSaw([]); }
   function add(duplicate=false) {
     const p=makePanel(duplicate ? {...panel,id:makeId(),name:panel.name+' · copia',support:panel.id} :
       {name:'Pannello '+(project.panels.length+1),width:panel.width,height:panel.height,support:panel.id,color:palette[project.panels.length%palette.length]});
@@ -157,10 +174,10 @@ function App() {
     setBusy(true);
     try {
       let blob;
-      if(drawing) blob=await exportFlat(project,woodImage);
+      if(drawing) blob=await exportFlat(project,woodImage,referenceImages);
       else {
         try { blob=await scene.current.exportPng(); }
-        catch { blob=await exportFlat(project,woodImage);setNotice('Esportata la vista frontale 2D.'); }
+        catch { blob=await exportFlat(project,woodImage,referenceImages);setNotice('Esportata la vista frontale 2D.'); }
       }
       saveFile(blob,fileStem+'.png');
     }catch(error){setNotice(error.message);}
@@ -173,6 +190,22 @@ function App() {
     catch {setNotice('Il file selezionato non è un progetto JoFa Lab valido.');}
   }
   function activate(which) {setTool(which);setDrawing(true);setTab('panel');}
+  function addSawPoint([x,y]) {
+    const snap=(p,length)=>clamp(Math.round(p*length*2)/(length*2),0,1);
+    const point=saw.snap?[snap(x,panel.width),snap(y,panel.height)]:[x,y];
+    setDraftSaw(previous=>{
+      const last=previous.at(-1);
+      return last&&Math.hypot(last[0]-point[0],last[1]-point[1])<.0002?previous:[...previous,point];
+    });
+  }
+  function applySaw() {
+    if(draftSaw.length<(saw.closed?3:2))return;
+    panelPatch({saws:[...(panel.saws??[]),{points:draftSaw,kerf:saw.kerf,closed:saw.closed,smooth:saw.smooth,emptyInside:saw.closed&&saw.emptyInside}]});
+    setDraftSaw([]);
+  }
+  const drawBrush=tool==='mill'
+    ? {...brush,profile:mill.profile,diameter:mill.diameter,workDepth:-Math.min(mill.depth,panel.depth)}
+    : {...brush,workDepth:tool==='brush'?clamp(brush.workDepth,-panel.depth,100):0};
   function camera(key) {setView(key);setDrawing(false);}
 
   return <div className="app">
@@ -222,18 +255,19 @@ function App() {
             {!drawing&&<IconButton icon="reset" label="Reimposta inquadratura" onClick={()=>scene.current.reset()}/>}
           </div>
         </div>
-        <div className={'three-host '+(drawing?'concealed':'')}><Scene ref={scene} project={project} view={view} woodImage={woodImage}/></div>
-        {drawing&&<DrawPanel panel={panel} woodImage={woodImage} tool={tool} brush={{...brush,workDepth:tool==='brush'?clamp(brush.workDepth,-panel.depth,100):0}}
+        <div className={'three-host '+(drawing?'concealed':'')}><Scene ref={scene} project={project} view={view} woodImage={woodImage} referenceImages={referenceImages}/></div>
+        {drawing&&<DrawPanel panel={panel} cuts={cuts} woodImage={woodImage} referenceImage={referenceImages[panel.reference]} tool={tool} brush={drawBrush}
+          draftSaw={draftSaw} saw={saw} onSawPoint={addSawPoint}
           onStroke={stroke=>{setPickedStroke('last');panelPatch({strokes:[...panel.strokes,stroke]});}}
           onOutline={outline=>panelPatch({shape:'custom',outline})} onNotice={setNotice}/>}
         <div className="scene-bottom">
           {drawing ? <div className="tool-dock">
-            {[['brush','Pennello'],['erase','Gomma'],['outline','Traccia contorno']].map(([key,label])=><button key={key}
+            {[['brush','Pennello'],['mill','Fresa'],['saw','Seghetto'],['erase','Gomma'],['outline','Contorno']].map(([key,label])=><button key={key}
               aria-pressed={tool===key} className={tool===key?'selected':''} onClick={()=>activate(key)}><Icon name={key} size={16}/>{label}</button>)}
           </div> : <div className="view-dock" aria-label="Inquadrature">
             {views.map(([key,label])=><button key={key} aria-pressed={view===key} className={view===key?'selected':''} onClick={()=>camera(key)}>{label}</button>)}
           </div>}
-          <div className="stage-note">{drawing ? tool==='outline'?'Traccia il perimetro con la penna · Chiusura automatica':'Penna con pressione · Anche mouse e tocco' : view==='living'?'Fotografia reale · Scorri per avvicinarti':'Trascina per ruotare · Scorri per avvicinarti'}</div>
+          <div className="stage-note">{drawing ? tool==='outline'?'Traccia il perimetro · Chiusura automatica':tool==='saw'?'Tocca il pannello per aggiungere i punti della guida':tool==='mill'?'Traccia il percorso della fresa':'Penna con pressione · Anche mouse e tocco' : view==='living'?'Fotografia reale · Scorri per avvicinarti':'Trascina per ruotare · Scorri per avvicinarti'}</div>
         </div>
       </section>
 
@@ -250,6 +284,13 @@ function App() {
               <IconButton icon="copy" label="Duplica pannello" onClick={()=>add(true)}/>
               <IconButton icon="trash" label="Rimuovi pannello" disabled={project.panels.length===1} onClick={remove}/>
             </div></div>
+            {lockedSources.length>0&&<div className="inherited-cut">
+              <strong><Icon name="lock" size={14}/> Tagli ereditati · bloccati</strong>
+              <p>Per modificare il percorso, apri il pannello di origine.</p>
+              <div>{lockedSources.map(source=><button type="button" key={source.id} onClick={()=>choose(source.id)}>
+                {source.name}<Icon name="arrow" size={13}/>
+              </button>)}</div>
+            </div>}
             <input className="panel-name" aria-label="Nome pannello" value={panel.name} maxLength={70} onChange={e=>panelPatch({name:e.target.value})}/>
             <div className="fields cols3">
               <Num label="Larghezza" min={1} max={1000} value={panel.width} onChange={width=>panelPatch({width})}/>
@@ -274,24 +315,68 @@ function App() {
           </section>
           <section className="block">
             <h2>Legno e colore</h2>
+            {panel.reference&&<button className="subaction small-action" onClick={()=>panelPatch({reference:null})}>Superficie fotografica · Usa colore personalizzato</button>}
             <div className="fields cols2">
               <Select label="Essenza" value={panel.wood} onChange={wood=>panelPatch({wood})} options={Object.entries(WOODS).map(([id,w])=>[id,w.label])}/>
-              <Color label="Colore base" value={panel.color} onChange={color=>panelPatch({color})}/>
+              <Color label="Colore base" value={panel.color} onChange={color=>panelPatch({color,reference:null})}/>
             </div>
             <div className="swatches">
               {palette.map(color=><button key={color} type="button" title={color} aria-label={'Applica colore '+color}
-                aria-pressed={color===panel.color} style={{background:color}} onClick={()=>panelPatch({color})}/>)}
+                aria-pressed={color===panel.color} style={{background:color}} onClick={()=>panelPatch({color,reference:null})}/>)}
             </div>
-            <button className="subaction small-action" onClick={()=>panelPatch({color:WOODS[panel.wood].color,gradient:false})}>Usa il colore naturale del legno</button>
+            <button className="subaction small-action" onClick={()=>panelPatch({color:WOODS[panel.wood].color,gradient:false,reference:null})}>Usa il colore naturale del legno</button>
             <label className="range"><span>Venatura <b>{Math.round(panel.grain*100)}%</b></span><input type="range" min="0" max="1" step=".01"
               value={panel.grain} onChange={e=>panelPatch({grain:+e.target.value})}/></label>
-            <label className="toggle"><input type="checkbox" checked={panel.gradient} onChange={e=>panelPatch({gradient:e.target.checked})}/><span>Sfumatura di base</span></label>
+            <label className="toggle"><input type="checkbox" checked={panel.gradient} onChange={e=>panelPatch({gradient:e.target.checked,reference:null})}/><span>Sfumatura di base</span></label>
             {panel.gradient&&<div className="fields cols2">
               <Color label="Colore finale" value={panel.colorTo} onChange={colorTo=>panelPatch({colorTo})}/>
               <Num label="Angolo" min={0} max={360} unit="°" value={panel.angle} onChange={angle=>panelPatch({angle})}/>
             </div>}
           </section>
-          {drawing&&<section className="block brush-block">
+          {drawing&&tool==='mill'&&<section className="block brush-block">
+            <h2>Fresa</h2>
+            <Select label="Profilo della fresa" value={mill.profile}
+              options={Object.entries(MILL_PROFILES).map(([id,value])=>[id,value.name])}
+              onChange={profile=>setMill(previous=>({...previous,profile}))}/>
+            <p className="muted">{MILL_PROFILES[mill.profile].hint}</p>
+            <div className="fields cols2 tool-fields">
+              <Num label="Diametro fresa" min={5} max={500} unit="mm" value={mill.diameter}
+                onChange={diameter=>setMill(previous=>({...previous,diameter}))}/>
+              <Num label="Profondità di scavo" min={.01} max={panel.depth} value={Math.min(panel.depth,mill.depth)}
+                onChange={depth=>setMill(previous=>({...previous,depth}))}/>
+            </div>
+            <button type="button" className="subaction" onClick={()=>setMill(previous=>({...previous,depth:panel.depth}))}>Imposta tutto lo spessore</button>
+            {activeStroke?.stroke.profile&&<div className="edit-stroke">
+              <Select label="Lavorazione già disegnata" value={String(activeStroke.index)}
+                options={selectableStrokes.map(({index})=>[String(index),'Tratto '+(index+1)])} onChange={setPickedStroke}/>
+              <Select label="Profilo del tratto" value={activeStroke.stroke.profile}
+                options={Object.entries(MILL_PROFILES).map(([id,value])=>[id,value.name])} onChange={profile=>changeStroke({profile})}/>
+              <div className="fields cols2">
+                <Num label="Diametro del tratto" min={5} max={500} unit="mm" value={activeStroke.stroke.diameter}
+                  onChange={diameter=>changeStroke({diameter})}/>
+                <Num label="Profondità del tratto" min={.01} max={panel.depth} value={-activeStroke.stroke.workDepth}
+                  onChange={depth=>updateDepth(-depth)}/>
+              </div>
+            </div>}
+          </section>}
+          {drawing&&tool==='saw'&&<section className="block brush-block">
+            <h2>Seghetto alternativo</h2>
+            <p className="muted">Tocca per posare i punti. Applica la guida per ottenere un taglio passante alla larghezza della lama.</p>
+            <div className="tool-fields"><Num label="Larghezza lama" min={.5} max={20} unit="mm" value={saw.kerf}
+              onChange={kerf=>setSaw(previous=>({...previous,kerf}))}/></div>
+            {[['smooth','Raccorda i punti'],['closed','Chiudi percorso'],['snap','Aggancia a griglia di 5 mm'],...(saw.closed?[['emptyInside','Rimuovi l’interno']]:[])].map(([key,label])=>
+              <label className="toggle" key={key}><input type="checkbox" checked={saw[key]}
+                onChange={e=>setSaw(previous=>({...previous,[key]:e.target.checked}))}/><span>{label}</span></label>)}
+            <div className="depth-shortcuts">
+              <button type="button" disabled={draftSaw.length<(saw.closed?3:2)} onClick={applySaw}>Applica taglio</button>
+              <button type="button" disabled={!draftSaw.length} onClick={()=>setDraftSaw(previous=>previous.slice(0,-1))}>Togli ultimo punto</button>
+            </div>
+            {(panel.saws??[]).map((cut,i)=><div className="own-saw" key={i}>
+              <span>Taglio {i+1} · {number(cut.kerf)} mm</span>
+              <IconButton icon="trash" label={'Elimina taglio '+(i+1)} onClick={()=>panelPatch({saws:panel.saws.filter((_,index)=>index!==i)})}/>
+            </div>)}
+          </section>}
+          {drawing&&['outline','brush','erase'].includes(tool)&&<section className="block brush-block">
             <h2>{tool==='outline'?'Contorno libero':'Pennello e sfumatura'}</h2>
             {tool==='outline'?<p className="muted">Traccia una sagoma chiusa sul pannello. La sagoma corrisponde al taglio e attraversa tutto lo spessore.</p>:<>
               <Color label="Colore pennello" value={brush.color} onChange={color=>setBrush(b=>({...b,color}))}/>
@@ -309,7 +394,7 @@ function App() {
                 <p className="muted">Negativo scava, positivo solleva. Con la morbidezza regoli il profilo dei bordi.</p>
                 {activeStroke&&<div className="edit-stroke">
                   <Select label="Tratto già disegnato" value={String(activeStroke.index)}
-                    options={sculptable.map(({index})=>[String(index),'Tratto '+(index+1)])} onChange={setPickedStroke}/>
+                    options={selectableStrokes.map(({index})=>[String(index),'Tratto '+(index+1)])} onChange={setPickedStroke}/>
                   <Num label="Profondità del tratto" min={-panel.depth} max={100} value={activeStroke.stroke.workDepth??0} onChange={updateDepth}/>
                   <button type="button" className="subaction small-action" onClick={()=>updateDepth(-panel.depth)}>Rendi questo tratto passante</button>
                 </div>}
